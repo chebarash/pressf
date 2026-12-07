@@ -90,19 +90,37 @@ export async function checkIn(text: string, course?: string | null): Promise<Che
   const user = await getUser();
   if (!user) return { kind: "signin" };
   const parsed = parseQr(String(text).slice(0, 2000));
-  if (!parsed.ok) return { kind: "invalid" };
+  if (!parsed.ok) {
+    // Host and path only: the query is the classroom code.
+    console.warn("[qr] not a classroom code", parsed.reason, qrShape(text));
+    return { kind: "invalid" };
+  }
   const session = await sessionFor(user.id).catch(() => null);
   if (!session) return { kind: "signin" };
   try {
-    const { status, body } = await activateQr(session, parsed.token);
+    const { status, body } = await activateQr(session, parsed.path);
     const outcome = qrOutcome(status, body as Parameters<typeof qrOutcome>[1]);
-    if (outcome.kind !== "marked") return outcome;
+    if (outcome.kind !== "marked") {
+      console.warn("[qr] check-in", outcome.kind, status, qrShape(text));
+      return outcome;
+    }
     const hint = typeof course === "string" ? course.slice(0, 200) : null;
     return { ...outcome, absencesLeft: await absencesLeft(user.id, [outcome.subject, hint]) };
   } catch (e) {
     if (e instanceof LmsError && e.status === 401) return { kind: "signin" };
     if (e instanceof LmsError && e.status === 0) return { kind: "offline" };
+    console.warn("[qr] check-in failed", e instanceof LmsError ? e.status : "?", qrShape(text));
     return { kind: "error", message: "LMS error" };
+  }
+}
+
+/** "host/path?keys" of a scanned text, for logs, without the code's values. */
+function qrShape(text: string): string {
+  try {
+    const u = new URL(String(text).trim());
+    return `${u.hostname}${u.pathname}${u.search ? `?${[...u.searchParams.keys()].join("&")}` : ""}`;
+  } catch {
+    return `not a URL (${String(text).length} chars)`;
   }
 }
 
