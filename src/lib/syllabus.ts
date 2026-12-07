@@ -55,7 +55,7 @@ const ROMAN: Record<string, string> ={ i: "1", ii: "2", iii: "3", iv: "4" };
 export function titleKey(title: string) {
   return title
     .toLowerCase()
-    .replace(/\(.*?\)/g, " ")
+    .replace(/\([^()]*\)/g, " ")
     .replace(/[с]/g, "c").replace(/[а]/g, "a").replace(/[е]/g, "e").replace(/[о]/g, "o")
     .replace(/&/g, " and ")
     .replace(/[^a-z0-9 ]/g, " ")

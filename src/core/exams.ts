@@ -44,8 +44,9 @@ export const DEFAULT_MINUTES = 120;
 const clean = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 const COURSE_RE = /\b([A-Z]{2,5})\s?-?\s?(\d{3}[A-Z]?)\b/g;
-const MINUTES_RE = /\(?\s*(\d{2,3})\s*(?:min|mins|minutes|мин)\.?\s*\)?/i;
-const HOURS_RE = /\(?\s*(\d(?:[.,]\d)?)\s*(?:h|hr|hrs|hours?)\b\.?\s*\)?/i;
+// Bounded spaces: unbounded \s* runs on both sides of a match made these slow on long cells.
+const MINUTES_RE = /\(?[ \t]{0,3}(\d{2,3})[ \t]{0,3}(?:min|mins|minutes|мин)\.?[ \t]{0,3}\)?/i;
+const HOURS_RE = /\(?[ \t]{0,3}(\d(?:[.,]\d)?)[ \t]{0,3}(?:h|hr|hrs|hours?)\b\.?[ \t]{0,3}\)?/i;
 
 /** "(120 min)", "90 minutes", "2 h" → minutes. */
 export function minutesIn(text: string): number | null {
@@ -96,7 +97,7 @@ export function isRoom(cell: string) {
 
 /** Room labels the way the timetable prints them: "UCA204" → "UCA 204", "MATH-B01" → "MATH B01". */
 export function normRoom(cell: string): string {
-  const t = clean(cell).replace(/\s*-\s*/g, " ");
+  const t = clean(cell).replace(/ ?- ?/g, " ");
   const m = /^([A-Za-z]{2,6}) ?([A-Za-z]?\d{1,4}[A-Za-z]?)$/.exec(t);
   return m ? `${m[1].toUpperCase()} ${m[2].toUpperCase()}` : t;
 }

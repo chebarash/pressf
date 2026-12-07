@@ -96,11 +96,29 @@ export async function countAudience(audience: Audience) {
 
 export const setSetting = async (key: SettingKey, on: boolean) => run((a) => ops.setSetting(a, key, on));
 
+/** Each job's own cron endpoint: fixed paths, never built from input. */
+const JOB_PATH: Record<ops.Job, string> = { sync: "/api/cron/sync", harvest: "/api/cron/harvest" };
+
+/** Calls a job's endpoint; the harvest answers in ~4-minute slices, so it is called until done. */
+async function triggerJob(job: ops.Job) {
+  const url = new URL(JOB_PATH[job], env().NEXTAUTH_URL ?? "http://localhost:3000");
+  const headers = { authorization: `Bearer ${env().CRON_SECRET ?? ""}` };
+  if (job !== "harvest") return void (await fetch(url, { method: "POST", headers }));
+  url.searchParams.set("start", "1");
+  for (let slice = 0; slice < 60; slice++) {
+    const res = await fetch(url, { method: "POST", headers });
+    url.searchParams.delete("start");
+    if (!res.ok) return;
+    const body = (await res.json().catch(() => null)) as { done?: boolean; busy?: boolean } | null;
+    if (!body || body.done) return;
+    if (body.busy) await new Promise((r) => setTimeout(r, 60_000));
+  }
+}
+
 export const runJob = async (job: ops.Job) =>
   run((a) =>
     ops.runJob(a, job, async (j) => {
-      const base = env().NEXTAUTH_URL ?? "http://localhost:3000";
-      after(() => fetch(`${base}/api/cron/${j}`, { method: "POST", headers: { authorization: `Bearer ${env().CRON_SECRET ?? ""}` } }).catch(() => {}));
+      after(() => triggerJob(j).catch(() => {}));
     })
   );
 
