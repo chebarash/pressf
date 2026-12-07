@@ -3,9 +3,10 @@ import { deliverNow, type AlertSettings, type FeedKind } from "@/core/notificati
 import { localMinutes } from "@/core/time";
 import { db } from "@/lib/db";
 import { feedItems } from "@/lib/db/schema";
-import { send, type BotMessage } from "@/lib/telegram/api";
+import { isUnreachable, send, type BotMessage } from "@/lib/telegram/api";
 import { ingest, markSent, saveSnapshot, snapshot } from "@/server/feed";
 import type { Alert } from "./convert";
+import { markUnreachable } from "./reach";
 import { SENT_KEY } from "./types";
 
 /**
@@ -25,13 +26,21 @@ type Pending = { id: string; kind: FeedKind; message: BotMessage; at: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Sends one message; a failing chat (blocked bot) never throws into the sync. */
-async function trySend(chatId: string, message: BotMessage) {
+/**
+ * Sends one message; a failing chat never throws into the sync. A chat that
+ * doesn't exist or blocked the bot is paused (see ./reach) and dropped from
+ * `to`, so the rest of this run sends nothing more to it.
+ */
+async function trySend(to: Recipient, message: BotMessage, now: Date) {
+  if (!to.telegramId) return false;
   try {
-    await send(chatId, message);
+    await send(to.telegramId, message);
     return true;
   } catch (error) {
-    console.error("Bot alert failed", error instanceof Error ? error.message : error);
+    if (isUnreachable(error)) {
+      to.telegramId = null;
+      await markUnreachable(to.userId, now, error).catch(() => undefined);
+    } else console.error("Bot alert failed", error instanceof Error ? error.message : error);
     return false;
   } finally {
     await sleep(PACE_MS);
@@ -51,7 +60,7 @@ export async function deliver(to: Recipient, alerts: Alert[], now: Date): Promis
       held.push({ id: a.item.id, kind: a.item.kind, message: a.message, at: now.toISOString() });
       continue;
     }
-    if (await trySend(to.telegramId, a.message)) sentIds.push(a.item.id);
+    if (await trySend(to, a.message, now)) sentIds.push(a.item.id);
   }
   await markSent(to.userId, sentIds);
   if (held.length) {
@@ -78,7 +87,7 @@ export async function flushPending(to: Recipient, now: Date) {
       keep.push(p);
       continue;
     }
-    if (await trySend(to.telegramId, p.message)) sentIds.push(p.id);
+    if (await trySend(to, p.message, now)) sentIds.push(p.id);
   }
   await markSent(to.userId, sentIds);
   await saveSnapshot(to.userId, PENDING_KEY, keep);
@@ -97,7 +106,7 @@ export async function sentKeys(userId: string): Promise<Record<string, string>> 
  */
 export async function remind(to: Recipient, sent: Record<string, string>, key: string, setting: keyof AlertSettings, message: BotMessage, now: Date) {
   if (sent[key] || !to.telegramId || to.alerts[setting] === false) return false;
-  const ok = await trySend(to.telegramId, message);
+  const ok = await trySend(to, message, now);
   if (ok) sent[key] = now.toISOString();
   return ok;
 }

@@ -14,6 +14,7 @@ import { deadlineAlerts, milestoneAlerts } from "./convert";
 import { byClass, termMilestones, type ClassMilestone } from "@/server/views/milestones";
 import { lessonInfos, type LessonInfo } from "@/server/views/lessons";
 import { syncWidget } from "./widget";
+import { reachable } from "./reach";
 import { deliver, remind, saveSent, sentKeys, type Recipient } from "./deliver";
 import * as msg from "@/lib/telegram/messages";
 import type { BotMessage } from "@/lib/telegram/api";
@@ -45,7 +46,9 @@ function checkedIn(student: Student, c: ClassView) {
 export async function runReminders(userId: string, now = new Date()): Promise<ReminderResult> {
   const student = await loadStudent(userId, { refresh: false });
   if (!student || !student.telegramId || (!student.cache && !student.sync.at)) return { userId, sent: 0 };
-  const to: Recipient = { userId, telegramId: student.telegramId, alerts: student.alerts };
+  // A chat that doesn't exist or blocked the bot gets nothing until the student starts it again.
+  const to: Recipient = await reachable({ userId, telegramId: student.telegramId, alerts: student.alerts }, now);
+  if (!to.telegramId) return { userId, sent: 0 };
   const sent = await sentKeys(userId);
   const day = localDay(now);
   const minutes = localMinutes(now);

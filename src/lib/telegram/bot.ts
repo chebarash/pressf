@@ -4,6 +4,7 @@ import { and, count, eq, gte } from "drizzle-orm";
 import { parseStartParam } from "@/core/links";
 import { db } from "@/lib/db";
 import { uploads } from "@/lib/db/schema";
+import { markReachable } from "@/server/sync/reach";
 import { trustFor } from "@/server/uploads";
 import { answerCallback, editKeyboard, editMessage, send, type TelegramCallbackQuery, type TelegramMessage, type TelegramUpdate } from "./api";
 import { answered, newDraft, parseData, reduce, render, type Draft, type DraftFile } from "./conversation";
@@ -168,8 +169,11 @@ async function handleCallback(query: TelegramCallbackQuery, later: Later) {
 export async function handleUpdate(update: TelegramUpdate, later: Later = defaultLater) {
   if (update.inline_query) return handleInlineQuery(update.inline_query);
   if (update.chosen_inline_result) return recordShare(update.chosen_inline_result);
+  const message = update.message?.chat.type === "private" ? update.message : null;
+  // The student wrote to the bot, so the chat exists again: alerts paused for it resume.
+  const from = update.callback_query?.from?.id ?? message?.from?.id ?? message?.chat.id;
+  if (from) await markReachable({ telegramId: from }).catch((error) => console.error("Could not resume the chat", error instanceof Error ? error.message : error));
   if (update.callback_query) return handleCallback(update.callback_query, later);
-  const message = update.message;
-  if (!message || message.chat.type !== "private") return;
+  if (!message) return;
   return handleMessage(message);
 }
