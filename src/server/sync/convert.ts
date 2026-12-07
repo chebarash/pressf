@@ -97,6 +97,17 @@ export function syncedEvent(e: LmsAttendanceEvent & { mark?: unknown }): SyncedE
 
 const truthy = (v: unknown) => v === true || v === 1 || v === "1";
 
+/** The admit fields the absence limit needs (see `attendance`), with the semester's limit setting. */
+function storedAdmit(row: LmsAdmit, settings: LmsGradebookData["settings"]): LmsAdmit {
+  const out: LmsAdmit = { absence_count_all: row.absence_count_all, avaibale_count_all: row.avaibale_count_all, lessons_count: row.lessons_count, admit: row.admit };
+  if (row.absence_count_no_reason !== undefined) out.absence_count_no_reason = row.absence_count_no_reason;
+  if (row.avaibale_count_no_reason !== undefined) out.avaibale_count_no_reason = row.avaibale_count_no_reason;
+  if (row.extend_absence !== undefined) out.extend_absence = row.extend_absence;
+  const extend = settings && typeof settings === "object" ? settings.extend_limit_absence : undefined;
+  if (extend !== undefined && extend !== null) out.extend_limit_absence = extend;
+  return out;
+}
+
 /**
  * Courses of one semester's gradebook. `open`: the semester is running, so a
  * final of 0 that did not pass is "no final yet" (the LMS fills 0 until then).
@@ -118,7 +129,7 @@ export function gradebookCourses(data: LmsGradebookData | null | undefined, seme
       admission: num(row.rd), exam, midterm: num(row.rk), siw: num(row.siw_average),
       admitted: admitRow && admitRow.admit !== null && admitRow.admit !== undefined && (Number(admitRow.lessons_count) > 0 || truthy(admitRow.admit)) ? truthy(admitRow.admit) : null,
       teachers: gradebookTeachers((row.subject as { employee?: unknown } | undefined)?.employee),
-      admit: admitRow ? { absence_count_all: admitRow.absence_count_all, avaibale_count_all: admitRow.avaibale_count_all, lessons_count: admitRow.lessons_count, admit: admitRow.admit as LmsAdmit["admit"] } : null,
+      admit: admitRow ? storedAdmit(admitRow as LmsAdmit, data?.settings) : null,
       events: (row.events ?? []).map((e: LmsAttendanceEvent) => syncedEvent(e as LmsAttendanceEvent & { mark?: unknown })),
     };
   });

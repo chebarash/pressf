@@ -44,6 +44,13 @@ describe("real LMS shapes: gradebook", () => {
     expect(gradebookCourses({ resultSubjects: [] }, "182", true)).toEqual([]);
   });
 
+  it("keeps what the absence limit needs: unexcused counts and the semester's limit setting", () => {
+    const closed = gradebookCourses(real.gradebookClosed as unknown as LmsGradebookData, "179", false);
+    expect(closed[0].admit).toMatchObject({ absence_count_all: 3, avaibale_count_all: 12, absence_count_no_reason: 3, avaibale_count_no_reason: 12, extend_absence: 0, extend_limit_absence: 1 });
+    const open = gradebookCourses(real.gradebookOpen as unknown as LmsGradebookData, "181", true);
+    expect(open[0].admit).not.toHaveProperty("extend_limit_absence");
+  });
+
   it("has no absence limit for a course without classes", () => {
     expect(attendance(grad.admit)).toBeNull();
     expect(attendance(nn.admit)).toMatchObject({ missed: 8, left: 7, limit: 15 });
