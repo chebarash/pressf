@@ -148,12 +148,23 @@ describe("qr", () => {
     expect(parseQr("https://evil.example/v1/q-r/code-active?url=x")).toEqual({ ok: false, reason: "wrong-site" });
     expect(parseQr("hello")).toEqual({ ok: false, reason: "not-a-link" });
     expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code-active")).toEqual({ ok: false, reason: "no-code" });
+    // The LMS's November 2026 app GETs any /v1/q-r/code… link: we keep path and query, never the scanned host.
+    expect(parseQr(`https://api.newuzbekistan.hero.study/v1/q-r/code-active?url=${samples[0][0]}`)).toMatchObject({ path: `/q-r/code-active?url=${samples[0][0]}` });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code?code=abc&lesson=7")).toMatchObject({ ok: true, path: "/q-r/code?code=abc&lesson=7", token: null, payload: null });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code-check/abc123")).toMatchObject({ ok: true, path: "/q-r/code-check/abc123" });
+    expect(parseQr("https://newuzbekistan.hero.study/api/v1/q-r/code?c=1")).toMatchObject({ ok: true, path: "/q-r/code?c=1" });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code")).toEqual({ ok: false, reason: "no-code" });
+    expect(parseQr("https://api.other.hero.study/v1/q-r/code?c=1")).toEqual({ ok: false, reason: "wrong-site" });
+    expect(parseQr("https://evil.example/x?u=https://api.newuzbekistan.hero.study/v1/q-r/code")).toEqual({ ok: false, reason: "wrong-site" });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/users/current?x=/v1/q-r/code")).toEqual({ ok: false, reason: "wrong-site" });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code/../../users/current?c=1")).toEqual({ ok: false, reason: "wrong-site" });
   });
   it("reads the LMS answer", () => {
     expect(qrOutcome(200, { result: "success", data: { subject: "Calculus 1" } })).toMatchObject({ kind: "marked", subject: "Calculus 1" });
     expect(qrOutcome(200, { result: "failed", data: { subject: "Physics 1" } })).toMatchObject({ kind: "not-your-class" });
     expect(qrOutcome(200, { result: "failed" })).toEqual({ kind: "expired" });
     expect(qrOutcome(404, { error: "QR Code not found" })).toEqual({ kind: "not-found" });
+    expect(qrOutcome(200, { status: "success", data: { subject: "Databases" } })).toMatchObject({ kind: "marked", subject: "Databases" });
   });
   it("retries offline scans for two minutes", () => {
     const t = at("2026-11-03T10:00:00");

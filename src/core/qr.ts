@@ -1,15 +1,22 @@
 /**
- * Classroom QR codes. A code is a link to the LMS:
+ * Classroom QR codes. A code is a link to the LMS API under /v1/q-r/code…, e.g.
  *   https://api.newuzbekistan.hero.study/v1/q-r/code-active?url=<base64>
- * The base64 decodes to <digits><~32-char key><10-digit unix time of creation>.
- * We accept only that host and path, and call it with the student's session.
+ * The LMS changed the exact path and query in November 2026; its own app now
+ * simply GETs whatever /v1/q-r/code… link it scans. We do the same, but only
+ * for the university's LMS hosts, and always against our configured API base
+ * (the scanned host is never called). A `url=` base64 decodes to
+ * <digits><~32-char key><10-digit unix time of creation> when present.
  */
 
 export const QR_HOST = "api.newuzbekistan.hero.study";
 export const QR_PATH = "/v1/q-r/code-active";
+const QR_PREFIX = "/v1/q-r/code";
+const LMS_HOST = /(^|\.)newuzbekistan\.hero\.study$/;
 
 export type QrPayload = { id: string; key: string; createdAt: Date; raw: string };
-export type QrParse = { ok: true; url: string; token: string; payload: QrPayload | null } | { ok: false; reason: "not-a-link" | "wrong-site" | "no-code" };
+export type QrParse =
+  | { ok: true; url: string; /** API path with query, without /v1: what we GET. */ path: string; token: string | null; payload: QrPayload | null }
+  | { ok: false; reason: "not-a-link" | "wrong-site" | "no-code" };
 
 const b64 = (s: string) => {
   const norm = s.replace(/-/g, "+").replace(/_/g, "/");
@@ -38,10 +45,15 @@ export function parseQr(text: string): QrParse {
   } catch {
     return { ok: false, reason: "not-a-link" };
   }
-  if (url.protocol !== "https:" || url.hostname !== QR_HOST || url.pathname !== QR_PATH) return { ok: false, reason: "wrong-site" };
+  const at = url.pathname.indexOf(QR_PREFIX);
+  if (!/^https?:$/.test(url.protocol) || !LMS_HOST.test(url.hostname) || at < 0) return { ok: false, reason: "wrong-site" };
+  const apiPath = url.pathname.slice(at + "/v1".length);
+  if (!/^\/q-r\/code[A-Za-z0-9/_-]*$/.test(apiPath)) return { ok: false, reason: "wrong-site" };
+  // A bare /v1/q-r/code with nothing to identify the code is not a classroom code.
+  if (!url.search && apiPath === "/q-r/code") return { ok: false, reason: "no-code" };
+  if (apiPath === "/q-r/code-active" && !url.searchParams.get("url")) return { ok: false, reason: "no-code" };
   const token = url.searchParams.get("url");
-  if (!token) return { ok: false, reason: "no-code" };
-  return { ok: true, url: url.toString(), token, payload: decodePayload(token) };
+  return { ok: true, url: url.toString(), path: apiPath + url.search, token, payload: token ? decodePayload(token) : null };
 }
 
 export type QrOutcome =
@@ -51,13 +63,14 @@ export type QrOutcome =
   | { kind: "not-found" }
   | { kind: "error"; message: string };
 
-type LmsQrResponse = { result?: string; data?: { subject?: string; time?: string; begin_time?: string; status?: string | number }; error?: unknown };
+type LmsQrResponse = { result?: string; status?: string; data?: { subject?: string; time?: string; begin_time?: string; status?: string | number }; error?: unknown };
 
 /** Interprets the LMS reply. `status` 404 means an unknown code. */
 export function qrOutcome(status: number, body: LmsQrResponse | null | undefined): QrOutcome {
   if (status === 404) return { kind: "not-found" };
   if (status >= 400 || !body) return { kind: "error", message: `LMS ${status}` };
-  if (body.result === "success") return { kind: "marked", subject: body.data?.subject, time: body.data?.time ?? body.data?.begin_time };
+  // The LMS answers {result} or, since November 2026, sometimes {status}.
+  if ((body.result ?? body.status) === "success") return { kind: "marked", subject: body.data?.subject, time: body.data?.time ?? body.data?.begin_time };
   // A failed answer with class data means the code belongs to a class the student is not in.
   if (body.data?.subject) return { kind: "not-your-class", subject: body.data.subject };
   return { kind: "expired" };

@@ -100,8 +100,9 @@ export function QrFlow({ autoStart, classEnd, classLine, course, idleButton = tr
     const r = await scanQr("Point at the code on the classroom screen");
     if (r.kind === "closed") return setPhase({ at: "idle" });
     if (r.kind !== "text") return show(r);
-    const parsed = parseQr(r.text);
-    if (!parsed.ok) return show({ kind: "invalid" });
+    // Not an LMS link at all: say so at once. LMS links go to the server, which
+    // knows the current format and logs what it could not read.
+    if (!parseQr(r.text).ok && !/hero\.study/.test(r.text)) return show({ kind: "invalid" });
     await send(r.text, Date.now());
   }, [send, show]);
 
