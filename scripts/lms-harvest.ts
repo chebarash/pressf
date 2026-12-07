@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { harvestAll } from "@/lib/lms/harvest";
+import { harvestSlice } from "@/lib/lms/harvest-run";
 
 /**
  * Harvest the LMS catalog and curricula into our tables, using the saved
@@ -9,9 +9,18 @@ import { harvestAll } from "@/lib/lms/harvest";
  */
 async function main() {
   const maxId = Number(process.env.LMS_HARVEST_MAX) || undefined;
-  const result = await harvestAll(maxId ? { maxId } : {});
-  if ("error" in result) throw new Error(result.error);
-  console.log("Harvested", result);
+  // The same slices the weekly job runs, back to back (a slice that finds another running waits for it).
+  for (let start = true; ; ) {
+    const result = await harvestSlice({ start, ...(maxId ? { maxId } : {}) });
+    if ("error" in result) throw new Error(result.error);
+    if (result.busy) {
+      await new Promise((r) => setTimeout(r, 30_000));
+      continue;
+    }
+    start = false;
+    console.log(result.done ? "Harvested" : "Slice", result);
+    if (result.done) break;
+  }
   process.exit(0);
 }
 

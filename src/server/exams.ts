@@ -27,6 +27,7 @@ import { sessionFor } from "@/lib/lms/store";
 import { fetchSheet, readUpload } from "@/lib/sheets";
 import * as msg from "@/lib/telegram/messages";
 import { deliver } from "@/server/sync/deliver";
+import { reachable } from "@/server/sync/reach";
 import type { Alert } from "@/server/sync/convert";
 
 /**
@@ -331,7 +332,7 @@ export async function importSchedule(input: SourceInput, data: Normalised, opts:
     for (const [userId, alerts] of alertsFor) {
       const r = to.get(userId);
       if (!r) continue;
-      notified += (await deliver({ userId, telegramId: r.telegramId, alerts: r.alerts }, alerts, now).catch(() => ({ sent: 0 }))).sent;
+      notified += (await deliver(await reachable({ userId, telegramId: r.telegramId, alerts: r.alerts }, now), alerts, now).catch(() => ({ sent: 0 }))).sent;
     }
   }
 

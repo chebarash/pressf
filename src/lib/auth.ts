@@ -10,6 +10,7 @@ import { persistAccount } from "@/lib/lms/store";
 import { verifyInitData } from "@/lib/telegram/webapp";
 import { markRelinked, revokedAt, sessionRevoked, telegramLoginBlocked } from "@/server/decisions";
 import { redeemLink } from "@/server/link";
+import { markReachable } from "@/server/sync/reach";
 
 const isStudent = (email?: string | null) => !!email && email.toLowerCase().endsWith(`@${STUDENT_DOMAIN}`);
 
@@ -23,6 +24,8 @@ const lmsDown = (error: unknown) => !(error instanceof LmsError) || error.status
 async function linkTelegram(userId: string, telegramId: string) {
   await db().update(users).set({ telegramId: null }).where(eq(users.telegramId, telegramId));
   await db().update(users).set({ telegramId }).where(eq(users.id, userId));
+  // A newly linked chat is worth trying again, whatever the old one did.
+  await markReachable({ userId }).catch(() => undefined);
 }
 
 const fail = (code: SignInError) => new Error(code);

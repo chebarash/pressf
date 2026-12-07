@@ -234,3 +234,17 @@ describe("sheet files", () => {
     expect(sheetIdOf("https://docs.google.com/spreadsheets/d/1bjNb-j4SqYTWjoFM5uRhviiJu2jBFgvsPZD9BhETvyI/edit?gid=0")).toBe("1bjNb-j4SqYTWjoFM5uRhviiJu2jBFgvsPZD9BhETvyI");
   });
 });
+
+describe("cell parsing stays fast on hostile input", () => {
+  it("reads durations and rooms, and a long run of spaces takes no time", async () => {
+    const { minutesIn, normRoom } = await import("@/core/exams");
+    expect(minutesIn("Deep Learning (120 min)")).toBe(120);
+    expect(minutesIn("90 minutes")).toBe(90);
+    expect(minutesIn("2 h")).toBe(120);
+    expect(normRoom("MATH - B01")).toBe("MATH B01");
+    const t = Date.now();
+    minutesIn("(" + " ".repeat(50_000) + "x");
+    minutesIn("1" + " ".repeat(50_000) + "x");
+    expect(Date.now() - t).toBeLessThan(200);
+  });
+});
