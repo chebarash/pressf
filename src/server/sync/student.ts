@@ -18,6 +18,7 @@ import { coursesByIds } from "@/server/views/shared";
 import { loadStudent } from "@/server/views/student";
 import { absenceAlerts, announcementAlerts, fileAlert, gradeAlerts, gradebookCourses, historyAlerts, lmsNotifications, marksOf, roomAlerts, scheduleClasses, studiedSemesters, type Alert } from "./convert";
 import { deliver, flushPending, remind, saveSent, sentKeys, type Recipient } from "./deliver";
+import { reachable } from "./reach";
 import { syncStopped } from "@/lib/telegram/messages";
 import { SNAPSHOT_KEY, SNAPSHOT_VERSION, termName, type SyncSnapshot, type SyncedCourse } from "./types";
 
@@ -57,7 +58,7 @@ export async function syncStudent(userId: string, now = new Date()): Promise<Syn
   if (await settingIsOn("sync-paused")) return { userId, ok: true, skipped: "paused", alerts: 0, sent: 0 };
   const student = await loadStudent(userId, { refresh: false });
   if (!student) return { userId, ok: false, skipped: "no-user", alerts: 0, sent: 0 };
-  const to: Recipient = { userId, telegramId: student.telegramId, alerts: student.alerts };
+  const to: Recipient = await reachable({ userId, telegramId: student.telegramId, alerts: student.alerts }, now);
   const sent = await sentKeys(userId);
 
   const session = await sessionFor(userId).catch(() => null);

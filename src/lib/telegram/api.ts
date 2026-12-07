@@ -79,10 +79,29 @@ export type InlineArticle = {
 const url = (method: string) =>
   `https://api.telegram.org/bot${env().TELEGRAM_BOT_TOKEN}/${method}`;
 
+/** A refused Bot API call: `code` is Telegram's error_code (400, 403, 429…), `description` its text. */
+export class TelegramError extends Error {
+  constructor(readonly method: string, readonly code: number, readonly description: string) {
+    super(`Telegram ${method} failed: ${description}`);
+    this.name = "TelegramError";
+  }
+}
+
+/**
+ * The bot can't write to this private chat at all: the student never pressed
+ * Start ("chat not found"), blocked the bot, or deleted their account. Every
+ * later send fails the same way until they start the bot again.
+ */
+export function isUnreachable(error: unknown) {
+  if (error instanceof TelegramError && error.code === 403) return true;
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /chat not found|bot was blocked by the user|user is deactivated|bot can't initiate conversation|PEER_ID_INVALID|Forbidden:/i.test(text);
+}
+
 async function parse<T>(response: Response, method: string): Promise<T> {
   const body = await response.json();
   if (!body.ok) {
-    throw new Error(`Telegram ${method} failed: ${body.description}`);
+    throw new TelegramError(method, Number(body.error_code) || response.status, String(body.description ?? "unknown error"));
   }
   return body.result as T;
 }
@@ -122,13 +141,16 @@ export async function send(chatId: number | string, message: BotMessage) {
     try {
       return await sendRichMessage(chatId, message.rich, message.keyboard, message.effect);
     } catch (error) {
+      // No chat to write to: the text would fail the same way.
+      if (isUnreachable(error)) throw error;
       console.error("Rich message refused, sending text", error instanceof Error ? error.message : error);
     }
   }
   if (message.effect) {
     try {
       return await call<TelegramMessage>("sendMessage", { chat_id: chatId, text: message.text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: message.keyboard, message_effect_id: message.effect });
-    } catch {
+    } catch (error) {
+      if (isUnreachable(error)) throw error;
       // An unknown effect id: send it plain.
     }
   }
@@ -141,7 +163,11 @@ export async function send(chatId: number | string, message: BotMessage) {
 export const sendWidget = (chatId: number | string, a: { html: string; chatData: string; height?: number; keyboard?: InlineKeyboard }) =>
   call<TelegramMessage>("sendWidget", { chat_id: chatId, html: a.html, chat_data: a.chatData, height: a.height, reply_markup: a.keyboard, disable_notification: true });
 
-export const editWidgetData = (chatId: number | string, messageId: number, chatData: string) =>
+/** A plain HTML message without a notification sound (the pinned Today card when widgets are refused). */
+export const sendQuietMessage = (chatId: number | string, text: string, replyMarkup?: InlineKeyboard) =>
+  call<TelegramMessage>("sendMessage", { chat_id: chatId, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: replyMarkup, disable_notification: true });
+
+export const editWidgetData =(chatId: number | string, messageId: number, chatData: string) =>
   call<TelegramMessage | true>("editMessageWidgetData", { chat_id: chatId, message_id: messageId, chat_data: chatData });
 
 export const pinMessage = (chatId: number | string, messageId: number) =>
