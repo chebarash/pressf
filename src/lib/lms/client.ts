@@ -179,9 +179,11 @@ export const semesterList = (s: LmsSession) =>
  * Activate a classroom QR code for the signed-in student. Returns the HTTP
  * status with the body, because 404 (unknown code) is an answer, not a failure.
  */
-export async function activateQr(s: LmsSession, token: string): Promise<{ status: number; body: unknown }> {
+export async function activateQr(s: LmsSession, path: string): Promise<{ status: number; body: unknown }> {
+  // `path` comes from parseQr: always /q-r/code…, sent to our own API base.
+  if (!path.startsWith("/q-r/code")) throw new LmsError("not a QR path", 400);
   try {
-    const body = await request<unknown>(`/q-r/code-active?url=${encodeURIComponent(token)}`, { token: s.token });
+    const body = await request<unknown>(path, { token: s.token });
     return { status: 200, body };
   } catch (e) {
     if (e instanceof LmsError && e.status > 0 && e.status !== 401) return { status: e.status, body: e.body };
