@@ -4,17 +4,16 @@ import { plainText } from "@/core/notifications";
 import { localized, courseTitle } from "@/core/people";
 import { lmsCourseTeachers, lmsCourses, lmsCurricula, lmsDepartments, lmsPrograms, lmsTeachers, type LmsCurriculumData, type LmsTeacherEducation, type LmsTeacherPublication } from "@/lib/db/schema";
 import { departments, employee, individualPlan, myList, programs, subject, type LmsSession } from "@/lib/lms/client";
-import { harvestSemesters, listOf, pick } from "@/lib/lms/semesters";
-import { activeAccountIds, harvestSession, sessionFor } from "@/lib/lms/store";
+import { listOf, pick } from "@/lib/lms/semesters";
 import type { LmsEmployee, LmsEmployeeDetail, LmsIepRow, LmsSubject } from "@/lib/lms/types";
-import { invalidateHarvest } from "@/server/views/cache";
 
 /**
  * Harvests the whole university catalog from the LMS into our own tables, so
  * Press F can serve courses, teachers, schools and programs without the bot
  * API. Courses are found by walking subject ids (the LMS has no list endpoint);
  * a missing id returns an empty shell, so the walk stops after a long run of
- * misses. Runs on a schedule from a student's saved session.
+ * misses. Runs on a schedule from a student's saved session, in time-boxed
+ * slices (see lms/harvest-run).
  */
 
 const CONCURRENCY = 6;
@@ -181,16 +180,27 @@ export async function harvestCurriculum(session: LmsSession) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Harvest departments, programs and every course the LMS will return. */
-export async function harvestCatalog(session: LmsSession, opts: { maxId?: number; stopGap?: number } = {}) {
-  const meta = await saveDepartmentsAndPrograms(session);
+/** Where a resumed course walk picks up: the next id to read and the last real course seen. */
+export type CatalogCursor = { id: number; lastHit: number };
+/** Says when a time-boxed slice must stop starting new LMS calls. */
+export type TimeUp = () => boolean;
+
+/**
+ * Harvest departments, programs and every course the LMS will return. With
+ * `timeUp` the walk stops between batches and `next` says where to resume
+ * (`null` once the walk is finished); departments and programs are read only
+ * when the walk starts from the first id.
+ */
+export async function harvestCatalog(session: LmsSession, opts: { maxId?: number; stopGap?: number; from?: CatalogCursor; timeUp?: TimeUp } = {}) {
   const maxId = opts.maxId ?? MAX_ID;
   const stopGap = opts.stopGap ?? STOP_GAP;
+  let id = opts.from?.id ?? 1;
+  let lastHit = opts.from?.lastHit ?? 0;
+  const meta = id === 1 ? await saveDepartmentsAndPrograms(session) : { departments: 0, programs: 0 };
 
   let courses = 0;
-  let lastHit = 0;
-  let id = 1;
-  while (id <= maxId && id - lastHit <= stopGap) {
+  const more = () => id <= maxId && id - lastHit <= stopGap;
+  while (more() && !opts.timeUp?.()) {
     const batch = Array.from({ length: CONCURRENCY }, (_, k) => id + k).filter((n) => n <= maxId);
     const results = await Promise.all(batch.map((n) => subject(session, n).catch(() => null)));
     for (let k = 0; k < batch.length; k++) {
@@ -205,7 +215,7 @@ export async function harvestCatalog(session: LmsSession, opts: { maxId?: number
     id += batch.length;
     await sleep(PACE_MS);
   }
-  return { ...meta, courses, scannedTo: id - 1, lastCourseId: lastHit };
+  return { ...meta, courses, scannedTo: id - 1, lastCourseId: lastHit, next: more() ? { id, lastHit } : null };
 }
 
 type Obj = Record<string, unknown>;
@@ -276,11 +286,14 @@ export function teacherProfile(detail: LmsEmployeeDetail | null) {
  * department, education, publications and research area. Paced like the course
  * walk; one failing teacher never aborts the rest. (The LMS has no email, and
  * the real photo is deliberately ignored — Press F only shows Notion Faces.)
+ * Teachers go in id order, so a slice stopped by `timeUp` resumes at `next`
+ * (`null` once every teacher was read).
  */
-export async function harvestTeacherDetails(session: LmsSession) {
-  const rows = await db().select({ id: lmsTeachers.id }).from(lmsTeachers);
+export async function harvestTeacherDetails(session: LmsSession, opts: { offset?: number; timeUp?: TimeUp } = {}) {
+  const rows = await db().select({ id: lmsTeachers.id }).from(lmsTeachers).orderBy(lmsTeachers.id);
   let updated = 0;
-  for (let i = 0; i < rows.length; i += CONCURRENCY) {
+  let i = opts.offset ?? 0;
+  for (; i < rows.length && !opts.timeUp?.(); i += CONCURRENCY) {
     const batch = rows.slice(i, i + CONCURRENCY);
     await Promise.all(batch.map(async ({ id }) => {
       try {
@@ -293,29 +306,5 @@ export async function harvestTeacherDetails(session: LmsSession) {
     }));
     await sleep(PACE_MS);
   }
-  return { teacherDetails: updated };
-}
-
-/**
- * A full run: the shared catalog once, then each saved student's curriculum so
- * cohorts fill in, then every teacher's profile detail. One account failing
- * never stops the rest.
- */
-export async function harvestAll(opts: { maxId?: number; stopGap?: number } = {}) {
-  const session = await harvestSession();
-  if (!session) return { error: "no_lms_account" as const };
-  const catalog = await harvestCatalog(session, opts);
-  let curricula = 0;
-  let enrolledCourses = 0;
-  for (const userId of await activeAccountIds()) {
-    const s = await sessionFor(userId).catch(() => null);
-    if (!s) continue;
-    curricula += (await harvestCurriculum(s).catch(() => ({ curricula: 0 }))).curricula;
-    enrolledCourses += await harvestEnrolledCourses(s).catch(() => 0);
-  }
-  const { teacherDetails } = await harvestTeacherDetails(session).catch(() => ({ teacherDetails: 0 }));
-  const semesters = await harvestSemesters(session).catch(() => ({ semesters: 0, calendars: 0 }));
-  // Public pages (courses, professors, curricula) refresh on the next visit.
-  invalidateHarvest();
-  return { ...catalog, curricula, enrolledCourses, teacherDetails, ...semesters };
+  return { teacherDetails: updated, next: i < rows.length ? i : null };
 }

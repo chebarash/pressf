@@ -587,7 +587,8 @@ export const fileOverrides = pgTable("file_overrides", {
  *   on an Anonymous post, kept out of every re-match,
  * - `teachers-distinct` on a teacher pair that is not a duplicate,
  * - `signout` on a user id (sessions issued before `at` are void),
- * - `setting` on a key (`maintenance`, `sync-paused`).
+ * - `setting` on a key (`maintenance`, `sync-paused`),
+ * - `harvest` on `run`: the weekly LMS harvest's cursor (`until` is the running slice's lease).
  */
 export const adminMarks = pgTable(
   "admin_marks",
