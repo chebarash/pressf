@@ -8,6 +8,9 @@
  * Bump WIDGET_VERSION whenever WIDGET_HTML changes: chats then get a new widget
  * (the old one is unpinned and deleted), since a sent widget can't be edited.
  */
+import { clock, localDay, weekdayName } from "@/core/time";
+import { esc } from "./html";
+
 export const WIDGET_VERSION = 1;
 export const WIDGET_HEIGHT = 172;
 
@@ -41,6 +44,38 @@ export function widgetData(a: {
   if (bytes(out) > MAX_BYTES) data.c = data.c.map((c) => [c[0], c[1], c[2], c[3], ""]);
   while (bytes((out = JSON.stringify(data))) > MAX_BYTES && data.c.length > 1) data.c.pop();
   return out;
+}
+
+/**
+ * The same day as a pinned text message, for chats where Telegram refuses
+ * widgets: what is on now or next, the rest of the day, the nearest deadline.
+ * Text can't count down, so it is redrawn from `now` and edited when a class
+ * starts or ends.
+ */
+export function widgetText(json: string, now: Date): string {
+  let d: Partial<WidgetData> = {};
+  try {
+    d = JSON.parse(json) as WidgetData;
+  } catch {
+    // Unreadable data: show an empty day.
+  }
+  const at = (s: number) => new Date(s * 1000);
+  const t = now.getTime() / 1000;
+  const label = d.l || "Today";
+  const left = (d.c ?? []).filter((c) => c[1] > t);
+  const due = (d.d ?? []).filter((x) => x[0] > t)[0];
+  const lines = [`<b>${esc(label)}</b>`];
+  if (!left.length) lines.push("No more classes");
+  left.forEach(([start, end, name, room, topic], i) => {
+    const on = start <= t;
+    const head = `${on ? "<b>Now</b> · " : ""}${clock(at(start))}–${clock(at(end))} <b>${esc(name)}</b>${room ? ` · ${esc(room)}` : ""}`;
+    lines.push(i === 0 && topic ? `${head}\n<i>${esc(topic)}</i>` : head);
+  });
+  if (due) {
+    const when = localDay(at(due[0])) === localDay(now) ? clock(at(due[0])) : `${weekdayName(at(due[0])).slice(0, 3)} ${clock(at(due[0]))}`;
+    lines.push(`\nDue ${when} · ${esc(due[1])}`);
+  }
+  return lines.join("\n");
 }
 
 /** Press F's card: cream, ink border, hard shadow; teal and mustard chips. */
