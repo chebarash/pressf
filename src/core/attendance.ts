@@ -4,10 +4,20 @@
  */
 
 export type LmsAdmit = {
+  /** Every absence, excused ones included. */
   absence_count_all?: number | string | null;
+  /** Absences left under the limit on every absence; negative once over it. */
   avaibale_count_all?: number | string | null;
+  /** Unexcused absences only. */
+  absence_count_no_reason?: number | string | null;
+  /** Absences left under the limit on unexcused absences; negative once over it. */
+  avaibale_count_no_reason?: number | string | null;
   lessons_count?: number | string | null;
   admit?: number | string | null;
+  /** 1: this student's limit counts every absence; 0: only unexcused ones (read when the semester extends the limit). */
+  extend_absence?: number | string | null;
+  /** The gradebook's `settings.extend_limit_absence` (one per semester), copied onto each course by the sync. */
+  extend_limit_absence?: number | string | boolean | null;
 };
 
 /**
@@ -51,14 +61,35 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+const on = (v: unknown) => v === true || v === 1 || v === "1";
+const has = (v: unknown) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+
+/**
+ * Which absences the limit counts, as the LMS's own gradebook shows "Available"
+ * (`app-absenteeism.currentNumberAvailablePasses`): when the semester extends the
+ * limit (`settings.extend_limit_absence`), a student with `extend_absence` 1 is
+ * held to every absence and the others to unexcused ones only, so excused
+ * absences do not use up the limit; otherwise every absence counts.
+ */
+function counted(admit: LmsAdmit) {
+  const unexcused = on(admit.extend_limit_absence) && !on(admit.extend_absence) && has(admit.avaibale_count_no_reason);
+  return unexcused
+    ? { missed: num(admit.absence_count_no_reason), available: num(admit.avaibale_count_no_reason) }
+    : { missed: num(admit.absence_count_all), available: num(admit.avaibale_count_all) };
+}
+
 export function attendance(admit: LmsAdmit | null | undefined): Attendance | null {
   if (!admit) return null;
   // A course with no classes counted (internships, projects) has no absence limit to show.
   if (num(admit.lessons_count) === 0 && num(admit.absence_count_all) === 0 && num(admit.avaibale_count_all) === 0) return null;
-  const missed = num(admit.absence_count_all);
-  const left = Math.max(0, num(admit.avaibale_count_all));
-  const limit = missed + left;
-  const status: AttendanceStatus = num(admit.avaibale_count_all) < 0 ? "over" : left === 0 ? "last" : left <= 2 ? "low" : "ok";
+  const { missed, available } = counted(admit);
+  // The LMS sends what is left under the limit, negative once past it: the limit is
+  // missed + available either way (clamping first made it equal to "missed" when over).
+  // A limit of 25% can be fractional (7.5 of 30 classes): only whole classes can be missed.
+  const limit = Math.max(0, Math.floor(missed + available));
+  const over = available < 0;
+  const left = over ? 0 : Math.max(0, limit - missed);
+  const status: AttendanceStatus = over ? "over" : left === 0 ? "last" : left <= 2 ? "low" : "ok";
   return { missed, left, limit, lessons: num(admit.lessons_count), status };
 }
 
