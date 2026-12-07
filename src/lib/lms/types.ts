@@ -224,6 +224,8 @@ export type LmsGradebookRow = LmsGradebookSubject & { admit?: LmsAdmit; events?:
 export type LmsGradebookData = {
   /** Keyed by subject id; `[]` when the semester has no courses yet. */
   resultSubjects?: Record<string, LmsGradebookRow> | unknown[];
+  /** Semester settings; `extend_limit_absence` 1 lets the limit count unexcused absences only. */
+  settings?: { extend_limit_absence?: number | string | null } | null;
 };
 
 export type { LmsAdmit, LmsAttendanceEvent } from "@/core/attendance";

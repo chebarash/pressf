@@ -119,6 +119,31 @@ describe("attendance", () => {
     expect(attendance({ absence_count_all: 12, avaibale_count_all: -1 })!.status).toBe("over");
     expect(attendance(null)).toBeNull();
   });
+  it("keeps the limit when over it", () => {
+    // 17 missed, 2 past a limit of 15: was "17 of 17" (left clamped to 0 before adding).
+    expect(attendance({ absence_count_all: 17, avaibale_count_all: -2, lessons_count: 60 })).toMatchObject({ missed: 17, left: 0, limit: 15, status: "over" });
+    expect(attendanceLine(attendance({ absence_count_all: 16, avaibale_count_all: "-1", lessons_count: 60 })!)).toBe("Over the absence limit");
+  });
+  it("counts whole classes under a fractional limit", () => {
+    // 25% of 30 classes is 7.5: after 7 the next absence is over it.
+    expect(attendance({ absence_count_all: 7, avaibale_count_all: 0.5, lessons_count: 30 })).toMatchObject({ missed: 7, left: 0, limit: 7, status: "last" });
+    expect(attendance({ absence_count_all: 3, avaibale_count_all: "4.5", lessons_count: 30 })).toMatchObject({ left: 4, limit: 7 });
+  });
+  it("counts unexcused absences only when the semester extends the limit, as the LMS shows it", () => {
+    // 10 absences, 3 of them excused; 25% of 60 = 15.
+    const admit = { absence_count_all: 10, avaibale_count_all: 5, absence_count_no_reason: 7, avaibale_count_no_reason: 8, lessons_count: 60 };
+    // Was 5 left (10 of 15): excused absences used up the limit.
+    expect(attendance({ ...admit, extend_limit_absence: 1, extend_absence: 0 })).toMatchObject({ missed: 7, left: 8, limit: 15, status: "ok" });
+    expect(attendance({ ...admit, extend_limit_absence: "1", extend_absence: "0" })).toMatchObject({ missed: 7, left: 8 });
+    // A student held to every absence, or a semester without the setting: all absences count.
+    expect(attendance({ ...admit, extend_limit_absence: 1, extend_absence: "1" })).toMatchObject({ missed: 10, left: 5, limit: 15 });
+    expect(attendance({ ...admit, extend_limit_absence: 0, extend_absence: 0 })).toMatchObject({ missed: 10, left: 5, limit: 15 });
+    expect(attendance(admit)).toMatchObject({ missed: 10, left: 5 });
+    // Over on unexcused ones.
+    expect(attendance({ ...admit, absence_count_no_reason: 16, avaibale_count_no_reason: -1, extend_limit_absence: true })).toMatchObject({ missed: 16, left: 0, limit: 15, status: "over" });
+    // Older snapshots without the unexcused counts fall back to every absence.
+    expect(attendance({ absence_count_all: 10, avaibale_count_all: 5, lessons_count: 60, extend_limit_absence: 1 })).toMatchObject({ missed: 10, left: 5 });
+  });
   it("reads marks and finds new absences", () => {
     const before = attendanceEvents([{ lesson_name: "Lecture № 14", status: 1, qr_auto_set_status: 1, time: 1730700000, lesson_type: 0 }]);
     expect(before[0]).toMatchObject({ mark: "present", viaQr: true, kind: "lecture" });
@@ -148,12 +173,23 @@ describe("qr", () => {
     expect(parseQr("https://evil.example/v1/q-r/code-active?url=x")).toEqual({ ok: false, reason: "wrong-site" });
     expect(parseQr("hello")).toEqual({ ok: false, reason: "not-a-link" });
     expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code-active")).toEqual({ ok: false, reason: "no-code" });
+    // The LMS's November 2026 app GETs any /v1/q-r/code… link: we keep path and query, never the scanned host.
+    expect(parseQr(`https://api.newuzbekistan.hero.study/v1/q-r/code-active?url=${samples[0][0]}`)).toMatchObject({ path: `/q-r/code-active?url=${samples[0][0]}` });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code?code=abc&lesson=7")).toMatchObject({ ok: true, path: "/q-r/code?code=abc&lesson=7", token: null, payload: null });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code-check/abc123")).toMatchObject({ ok: true, path: "/q-r/code-check/abc123" });
+    expect(parseQr("https://newuzbekistan.hero.study/api/v1/q-r/code?c=1")).toMatchObject({ ok: true, path: "/q-r/code?c=1" });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code")).toEqual({ ok: false, reason: "no-code" });
+    expect(parseQr("https://api.other.hero.study/v1/q-r/code?c=1")).toEqual({ ok: false, reason: "wrong-site" });
+    expect(parseQr("https://evil.example/x?u=https://api.newuzbekistan.hero.study/v1/q-r/code")).toEqual({ ok: false, reason: "wrong-site" });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/users/current?x=/v1/q-r/code")).toEqual({ ok: false, reason: "wrong-site" });
+    expect(parseQr("https://api.newuzbekistan.hero.study/v1/q-r/code/../../users/current?c=1")).toEqual({ ok: false, reason: "wrong-site" });
   });
   it("reads the LMS answer", () => {
     expect(qrOutcome(200, { result: "success", data: { subject: "Calculus 1" } })).toMatchObject({ kind: "marked", subject: "Calculus 1" });
     expect(qrOutcome(200, { result: "failed", data: { subject: "Physics 1" } })).toMatchObject({ kind: "not-your-class" });
     expect(qrOutcome(200, { result: "failed" })).toEqual({ kind: "expired" });
     expect(qrOutcome(404, { error: "QR Code not found" })).toEqual({ kind: "not-found" });
+    expect(qrOutcome(200, { status: "success", data: { subject: "Databases" } })).toMatchObject({ kind: "marked", subject: "Databases" });
   });
   it("retries offline scans for two minutes", () => {
     const t = at("2026-11-03T10:00:00");
