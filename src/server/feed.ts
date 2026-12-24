@@ -18,6 +18,8 @@ export async function ingest(userId: string, items: FeedItem[]): Promise<FeedIte
     .onConflictDoUpdate({
       target: [feedItems.userId, feedItems.id],
       set: { author: sql`coalesce(${feedItems.author}, excluded.author)`, courseName: sql`coalesce(${feedItems.courseName}, excluded.course_name)` },
+      // Only when there is something to fill: otherwise every sync rewrote every item.
+      setWhere: sql`(${feedItems.author} is null and excluded.author is not null) or (${feedItems.courseName} is null and excluded.course_name is not null)`,
     })
     // xmax = 0 only for rows this statement inserted.
     .returning({ id: feedItems.id, inserted: sql<boolean>`(xmax = 0)` });
@@ -54,13 +56,23 @@ export async function setAlerts(userId: string, patch: Partial<AlertSettings>) {
 }
 
 /** Last-seen snapshot (grades, absences) for change detection. */
+// One key of the snapshot, read and written in the database: the whole snapshot
+// is ~120 kB (the LMS sync), and the hot keys (sent reminders, the widget) are a
+// few hundred bytes, read and saved every minute.
 export async function snapshot<T>(userId: string, key: string): Promise<T | null> {
-  const [row] = await db().select({ s: userState.snapshot }).from(userState).where(eq(userState.userId, userId));
-  return ((row?.s ?? {})[key] as T) ?? null;
+  const [row] = await db().select({ v: sql<unknown>`${userState.snapshot} -> ${key}::text` }).from(userState).where(eq(userState.userId, userId));
+  return (row?.v ?? null) as T | null;
 }
 
+/** Sets one key; an unchanged value writes nothing. */
 export async function saveSnapshot(userId: string, key: string, value: unknown) {
-  const [row] = await db().select({ s: userState.snapshot }).from(userState).where(eq(userState.userId, userId));
-  const next = { ...(row?.s ?? {}), [key]: value };
-  await db().insert(userState).values({ userId, snapshot: next }).onConflictDoUpdate({ target: userState.userId, set: { snapshot: next, updatedAt: new Date() } });
+  const json = JSON.stringify(value ?? null);
+  await db()
+    .insert(userState)
+    .values({ userId, snapshot: { [key]: value ?? null } })
+    .onConflictDoUpdate({
+      target: userState.userId,
+      set: { snapshot: sql`${userState.snapshot} || jsonb_build_object(${key}::text, ${json}::jsonb)`, updatedAt: new Date() },
+      setWhere: sql`${userState.snapshot} -> ${key}::text is distinct from ${json}::jsonb`,
+    });
 }

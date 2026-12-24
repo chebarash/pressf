@@ -111,8 +111,20 @@ export async function remind(to: Recipient, sent: Record<string, string>, key: s
   return ok;
 }
 
-export async function saveSent(userId: string, sent: Record<string, string>, now: Date) {
+export async function saveSent(userId: string, sent: Record<string, string>, now: Date, before?: Record<string, string>) {
   const weekAgo = now.getTime() - 7 * 86_400_000;
   const kept = Object.fromEntries(Object.entries(sent).filter(([k, v]) => Date.parse(v) > weekAgo || k.startsWith("rating:") || k === "sync-stopped"));
+  // The run clock alone moved: save it every 10 minutes, not every minute. A
+  // stale clock only widens the deadline window; feed ids keep alerts single.
+  if (before && sameExceptClock(before, kept) && now.getTime() - Date.parse(before[RUN_CLOCK] ?? "") < 10 * 60_000) return;
   await saveSnapshot(userId, SENT_KEY, kept);
+}
+
+export const RUN_CLOCK = "reminders:last";
+
+function sameExceptClock(a: Record<string, string>, b: Record<string, string>) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  keys.delete(RUN_CLOCK);
+  for (const k of keys) if (a[k] !== b[k]) return false;
+  return true;
 }
