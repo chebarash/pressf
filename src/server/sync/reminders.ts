@@ -15,7 +15,7 @@ import { byClass, termMilestones, type ClassMilestone } from "@/server/views/mil
 import { lessonInfos, type LessonInfo } from "@/server/views/lessons";
 import { syncWidget } from "./widget";
 import { reachable } from "./reach";
-import { deliver, remind, saveSent, sentKeys, type Recipient } from "./deliver";
+import { deliver, remind, RUN_CLOCK, saveSent, sentKeys, type Recipient } from "./deliver";
 import * as msg from "@/lib/telegram/messages";
 import type { BotMessage } from "@/lib/telegram/api";
 
@@ -50,6 +50,7 @@ export async function runReminders(userId: string, now = new Date()): Promise<Re
   const to: Recipient = await reachable({ userId, telegramId: student.telegramId, alerts: student.alerts }, now);
   if (!to.telegramId) return { userId, sent: 0 };
   const sent = await sentKeys(userId);
+  const before = { ...sent };
   const day = localDay(now);
   const minutes = localMinutes(now);
   let count = 0;
@@ -109,7 +110,7 @@ export async function runReminders(userId: string, now = new Date()): Promise<Re
   }
 
   // Deadlines 48 h and 3 h before (feed items, so they show in the app too).
-  const lastRun = sent["reminders:last"] ? new Date(sent["reminders:last"]) : new Date(now.getTime() - 15 * MIN);
+  const lastRun = sent[RUN_CLOCK] ? new Date(sent[RUN_CLOCK]) : new Date(now.getTime() - 15 * MIN);
   const due = deadlineAlerts(work, now, new Date(Math.max(lastRun.getTime(), now.getTime() - 60 * MIN)));
   if (due.length) count += (await deliver(to, due, now)).sent;
 
@@ -194,7 +195,7 @@ export async function runReminders(userId: string, now = new Date()): Promise<Re
     }
   }
 
-  sent["reminders:last"] = now.toISOString();
-  await saveSent(userId, sent, now);
+  sent[RUN_CLOCK] = now.toISOString();
+  await saveSent(userId, sent, now, before);
   return { userId, sent: count };
 }
