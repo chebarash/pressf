@@ -54,6 +54,22 @@ describe("harvestCourseFiles", () => {
     expect(await db().select().from(lmsFiles)).toHaveLength(1);
   });
 
+  it("does not re-download when the LMS sends the version as a number", async () => {
+    // The live LMS sends file_version: 1 (a number); it is stored as text.
+    const numeric = { ...material("3344", "Week 1.pdf"), file_version: 1 };
+    lms.lesson.mockImplementation(async (_s, id: string) => (id === "L1" ? { lessonMaterials: [numeric] } : { lessonMaterials: [] }));
+    await harvestCourseFiles(session, "906");
+    expect(lms.downloadFile).toHaveBeenCalledTimes(1);
+    lms.downloadFile.mockClear();
+    storage.putObject.mockClear();
+    await harvestCourseFiles(session, "906");
+    await harvestCourseFiles(session, "906");
+    expect(lms.downloadFile).not.toHaveBeenCalled();
+    expect(storage.putObject).not.toHaveBeenCalled();
+    const [row] = await db().select().from(lmsFiles).where(eq(lmsFiles.id, "3344"));
+    expect(row.version).toBe("1");
+  });
+
   it("re-downloads when the LMS file version changes", async () => {
     lms.lesson.mockImplementation(async (_s, id: string) => (id === "L1" ? { lessonMaterials: [material("3344", "Week 1.pdf", "1")] } : { lessonMaterials: [] }));
     await harvestCourseFiles(session, "906");

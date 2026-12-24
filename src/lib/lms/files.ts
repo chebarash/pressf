@@ -36,11 +36,19 @@ export async function pdfPages(bytes: Uint8Array, extension?: string | null, mim
   }
 }
 
+/**
+ * The LMS sends file_version as a number (1) and we store text ("1"): compared
+ * as they came, every file looked changed and was downloaded and stored again
+ * on every pass.
+ */
+export const fileVersion = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
+
 async function pullMaterial(session: LmsSession, courseId: string, code: string, lessonId: string, m: LmsMaterial) {
   if (!m.fileFullUrl || !m.id) return null;
   const dates = { lmsCreatedAt: lmsDate(m.created_at), lmsUpdatedAt: lmsDate(m.updated_at) };
+  const version = fileVersion(m.file_version);
   const [existing] = await db().select({ version: lmsFiles.version, created: lmsFiles.lmsCreatedAt }).from(lmsFiles).where(eq(lmsFiles.id, m.id));
-  if (existing && existing.version === (m.file_version ?? null)) {
+  if (existing && existing.version === version) {
     // Already have this version; fill in the LMS dates of files pulled before we kept them.
     if (!existing.created && (dates.lmsCreatedAt || dates.lmsUpdatedAt)) await db().update(lmsFiles).set(dates).where(eq(lmsFiles.id, m.id));
     return m;
@@ -51,7 +59,7 @@ async function pullMaterial(session: LmsSession, courseId: string, code: string,
   await putObject(key, bytes, mimeType);
   const row = {
     id: m.id, courseId, code, lessonId, name: m.name, extension: m.file_extension ?? null,
-    version: m.file_version ?? null, storageKey: key, size: bytes.length, mimeType, fetchedAt: new Date(),
+    version, storageKey: key, size: bytes.length, mimeType, fetchedAt: new Date(),
     pages: await pdfPages(bytes, m.file_extension, mimeType), ...dates,
   };
   await db().insert(lmsFiles).values(row).onConflictDoUpdate({ target: lmsFiles.id, set: row });

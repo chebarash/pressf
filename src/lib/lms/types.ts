@@ -71,7 +71,8 @@ export type LmsMaterial = {
   id: string;
   name: string;
   file_extension?: string;
-  file_version?: string;
+  /** A number in practice (1, 2…); compare through fileVersion(). */
+  file_version?: string | number;
   created_at?: string;
   updated_at?: string;
   /** Relative path under the API origin; needs the Bearer token to download. */
